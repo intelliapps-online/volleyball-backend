@@ -11,6 +11,9 @@ router = APIRouter()
 
 match_crud = CRUDBase(models.Match)
 
+# Values outside a signed 64-bit integer cannot be bound as query parameters.
+MAX_RALLY_ORDER = 2 ** 63 - 1
+
 
 @router.get("/", status_code=status.HTTP_200_OK, response_model=List[matches.MatchBaseSchema])
 async def get_all_matches(db: Session = Depends(get_db)):
@@ -99,11 +102,16 @@ async def get_this_rally_in_this_match(match_id: int, rally_order: int, db: Sess
             detail=f"match with this id: `{match_id}` not found"
         )
 
-    rallies = db.query(models.Rally).filter(models.Rally.match_id == match.id).all()
-    if not len(rallies) or rally_order > len(rallies):
+    rally = None
+    if 0 <= rally_order <= MAX_RALLY_ORDER:
+        rally = (
+            db.query(models.Rally)
+            .filter(models.Rally.match_id == match.id, models.Rally.order == rally_order)
+            .first()
+        )
+    if rally is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"the requested rally order_number for match: {match.id} not found"
         )
-    rallies = sorted(rallies, key=lambda x: x.order)
-    return rallies[rally_order]
+    return rally
