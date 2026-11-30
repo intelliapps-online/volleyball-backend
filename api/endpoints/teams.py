@@ -1,4 +1,5 @@
 from fastapi import HTTPException, status, APIRouter, Depends
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing_extensions import List
 
@@ -65,5 +66,12 @@ async def delete_team(team_id: int, db: Session = Depends(get_db)):
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No Team with this id: {team_id} found .....",
         )
-    team_crud.remove(db=db, id=team_id)
+    try:
+        team_crud.remove(db=db, id=team_id)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Team with this id: {team_id} is still referenced by a match",
+        )
     return {"status": "success", "message": "Item removed successfully"}
