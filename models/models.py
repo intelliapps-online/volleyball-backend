@@ -111,8 +111,8 @@ class Match(Base):
     updated: Mapped[datetime] = Column(TIMESTAMP(timezone=True), default=None, onupdate=func.now())
     series_id: Mapped[int] = Column(Integer, ForeignKey('series.id', ondelete="CASCADE"))
     video_id: Mapped[int] = Column(Integer, ForeignKey("video.id", ondelete="CASCADE"))
-    team1_id: Mapped[int] = Column(Integer)
-    team2_id: Mapped[int] = Column(Integer)
+    team1_id: Mapped[int] = Column(Integer, ForeignKey("team.id", name="fk_match_team1_id"))
+    team2_id: Mapped[int] = Column(Integer, ForeignKey("team.id", name="fk_match_team2_id"))
 
     rallies: Mapped[List["Rally"]] = relationship('Rally', lazy='joined', primaryjoin="Match.id == Rally.match_id")
 

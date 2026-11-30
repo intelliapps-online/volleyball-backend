@@ -1,5 +1,6 @@
 from typing_extensions import List
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi import Depends, HTTPException, status, APIRouter
 from ...crud.base import CRUDBase
@@ -10,6 +11,36 @@ from ...schemas import matches, rallies
 router = APIRouter()
 
 match_crud = CRUDBase(models.Match)
+
+
+def lock_match_teams(db: Session, payload: matches.MatchCreateSchema) -> None:
+    """Load both referenced teams with a shared row lock held until commit.
+
+    The lock keeps a concurrent transaction from deleting either team before the
+    match is written; the team foreign keys reject anything that still slips past.
+    """
+    team_ids = {payload.team1_id, payload.team2_id}
+    found = {
+        team.id
+        for team in db.query(models.Team)
+        .filter(models.Team.id.in_(team_ids))
+        .with_for_update(read=True)
+        .all()
+    }
+    missing = sorted(team_ids - found)
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no team with id(s): {missing} found",
+        )
+
+
+def raise_invalid_match_references(db: Session) -> None:
+    db.rollback()
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="team1_id, team2_id, series_id and video_id must reference existing rows",
+    )
 
 
 @router.get("/", status_code=status.HTTP_200_OK, response_model=List[matches.MatchBaseSchema])
@@ -36,9 +67,13 @@ async def get_match(match_id: int, db: Session = Depends(get_db)):
 
 @router.post("/", status_code=status.HTTP_201_CREATED, response_model=matches.MatchBaseSchema)
 async def create_match(payload: matches.MatchCreateSchema, db: Session = Depends(get_db)):
+    lock_match_teams(db, payload)
     new_match = models.Match(**payload.model_dump())
     db.add(new_match)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        raise_invalid_match_references(db)
     db.refresh(new_match)
     return new_match
 
@@ -53,7 +88,11 @@ async def update_match(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no match with this id: {match_id} found .....",
         )
-    updated_match = match_crud.update(db=db, db_obj=db_match, obj_in=payload)
+    lock_match_teams(db, payload)
+    try:
+        updated_match = match_crud.update(db=db, db_obj=db_match, obj_in=payload)
+    except IntegrityError:
+        raise_invalid_match_references(db)
     return updated_match
 
 
